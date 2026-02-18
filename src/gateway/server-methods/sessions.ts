@@ -39,6 +39,7 @@ import {
   type SessionsPreviewEntry,
   type SessionsPreviewResult,
 } from "../session-utils.js";
+import { getGatewayDb, sqliteDeleteSession } from "../session-utils.sqlite.js";
 import { applySessionsPatchToStore } from "../sessions-patch.js";
 import { resolveSessionKeyFromResolveParams } from "../sessions-resolve.js";
 
@@ -358,6 +359,17 @@ export const sessionsHandlers: GatewayRequestHandlers = {
           // Best-effort.
         }
       }
+    }
+
+    // Also delete from SQLite (non-fatal)
+    try {
+      const db = getGatewayDb();
+      sqliteDeleteSession(db, key);
+      if (target.canonicalKey !== key) {
+        sqliteDeleteSession(db, target.canonicalKey);
+      }
+    } catch {
+      // SQLite delete is non-fatal; JSONL is source of truth in Phase 1
     }
 
     respond(true, { ok: true, key: target.canonicalKey, deleted: existed, archived }, undefined);

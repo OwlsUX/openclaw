@@ -6,12 +6,23 @@ import { resolveSessionTranscriptPath } from "../config/sessions.js";
 import { resolveRequiredHomeDir } from "../infra/home-dir.js";
 import { extractToolCallNames, hasToolCall } from "../utils/transcript-tools.js";
 import { stripEnvelope } from "./chat-sanitize.js";
+import { getGatewayDb, sqliteReadMessages, sqliteSessionExists } from "./session-utils.sqlite.js";
 
 export function readSessionMessages(
   sessionId: string,
   storePath: string | undefined,
   sessionFile?: string,
 ): unknown[] {
+  // Try SQLite first
+  try {
+    const db = getGatewayDb();
+    if (sqliteSessionExists(db, sessionId)) {
+      return sqliteReadMessages(db, sessionId);
+    }
+  } catch {
+    // fall through to JSONL
+  }
+
   const candidates = resolveSessionTranscriptCandidates(sessionId, storePath, sessionFile);
 
   const filePath = candidates.find((p) => fs.existsSync(p));

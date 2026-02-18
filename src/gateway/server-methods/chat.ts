@@ -36,6 +36,7 @@ import {
   readSessionMessages,
   resolveSessionModelRef,
 } from "../session-utils.js";
+import { getGatewayDb, sqliteAppendMessage } from "../session-utils.sqlite.js";
 import { formatForLog } from "../ws-log.js";
 import { injectTimestamp, timestampOptsFromConfig } from "./agent-timestamp.js";
 
@@ -95,6 +96,8 @@ function appendAssistantTranscriptMessage(params: {
   createIfMissing?: boolean;
   senderAgentId?: string;
   senderName?: string;
+  agentId?: string;
+  canonicalSessionKey?: string;
 }): TranscriptAppendResult {
   const transcriptPath = resolveTranscriptPath({
     sessionId: params.sessionId,
@@ -155,6 +158,17 @@ function appendAssistantTranscriptMessage(params: {
     // Raw jsonl appends break the parent chain and can hide compaction summaries from context.
     const sessionManager = SessionManager.open(transcriptPath);
     const messageId = sessionManager.appendMessage(messageBody);
+
+    // Dual-write to SQLite (non-fatal)
+    if (params.agentId && params.canonicalSessionKey) {
+      try {
+        const db = getGatewayDb();
+        sqliteAppendMessage(db, params.canonicalSessionKey, params.agentId, messageBody);
+      } catch (sqliteErr) {
+        // SQLite dual-write is non-fatal; JSONL is source of truth in Phase 1
+      }
+    }
+
     return { ok: true, messageId, message: messageBody };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -570,6 +584,8 @@ export const chatHandlers: GatewayRequestHandlers = {
                 storePath: latestStorePath,
                 sessionFile: latestEntry?.sessionFile,
                 createIfMissing: true,
+                agentId,
+                canonicalSessionKey: sessionKey,
               });
               if (appended.ok) {
                 message = appended.message;
@@ -665,13 +681,14 @@ export const chatHandlers: GatewayRequestHandlers = {
 
     // Load session to find transcript file
     const rawSessionKey = p.sessionKey;
-    const { storePath, entry } = loadSessionEntry(rawSessionKey);
+    const { cfg, storePath, entry } = loadSessionEntry(rawSessionKey);
     const sessionId = entry?.sessionId;
     if (!sessionId || !storePath) {
       respond(false, undefined, errorShape(ErrorCodes.INVALID_REQUEST, "session not found"));
       return;
     }
 
+    const injectAgentId = resolveSessionAgentId({ sessionKey: rawSessionKey, config: cfg });
     const appended = appendAssistantTranscriptMessage({
       message: p.message,
       label: p.label,
@@ -681,6 +698,8 @@ export const chatHandlers: GatewayRequestHandlers = {
       createIfMissing: false,
       senderAgentId: p.senderAgentId,
       senderName: p.senderName,
+      agentId: injectAgentId,
+      canonicalSessionKey: rawSessionKey,
     });
     if (!appended.ok || !appended.messageId || !appended.message) {
       respond(
