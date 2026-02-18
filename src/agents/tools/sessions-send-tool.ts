@@ -1,5 +1,6 @@
-import crypto from "node:crypto";
 import { Type } from "@sinclair/typebox";
+import crypto from "node:crypto";
+import type { AnyAgentTool } from "./common.js";
 import { loadConfig } from "../../config/config.js";
 import { callGateway } from "../../gateway/call.js";
 import { normalizeAgentId, resolveAgentIdFromSessionKey } from "../../routing/session-key.js";
@@ -8,8 +9,8 @@ import {
   type GatewayMessageChannel,
   INTERNAL_MESSAGE_CHANNEL,
 } from "../../utils/message-channel.js";
+import { resolveIdentityName } from "../identity.js";
 import { AGENT_LANE_NESTED } from "../lanes.js";
-import type { AnyAgentTool } from "./common.js";
 import { jsonResult, readStringParam } from "./common.js";
 import {
   createSessionVisibilityGuard,
@@ -219,8 +220,22 @@ export function createSessionsSendTool(opts?: {
         requesterChannel: opts?.agentChannel,
         targetSessionKey: displayKey,
       });
+      // For cross-agent sends, prefix the message with sender identity so the
+      // Operator app can render proper attribution on user-role messages.
+      const requesterAgentId = opts?.agentSessionKey
+        ? resolveAgentIdFromSessionKey(opts.agentSessionKey)
+        : undefined;
+      const targetAgentId = resolveAgentIdFromSessionKey(resolvedKey);
+      const isCrossAgent = requesterAgentId && targetAgentId && requesterAgentId !== targetAgentId;
+      let sendMessage = message;
+      if (isCrossAgent && requesterAgentId) {
+        const senderName =
+          resolveIdentityName(cfg, requesterAgentId) ??
+          requesterAgentId.charAt(0).toUpperCase() + requesterAgentId.slice(1);
+        sendMessage = `[Message from ${senderName}]\n\n${message}`;
+      }
       const sendParams = {
-        message,
+        message: sendMessage,
         sessionKey: resolvedKey,
         idempotencyKey,
         deliver: false,

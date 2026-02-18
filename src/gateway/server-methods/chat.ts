@@ -1,12 +1,13 @@
+import { CURRENT_SESSION_VERSION, SessionManager } from "@mariozechner/pi-coding-agent";
 import fs from "node:fs";
 import path from "node:path";
-import { CURRENT_SESSION_VERSION, SessionManager } from "@mariozechner/pi-coding-agent";
+import type { MsgContext } from "../../auto-reply/templating.js";
+import type { GatewayRequestContext, GatewayRequestHandlers } from "./types.js";
 import { resolveSessionAgentId } from "../../agents/agent-scope.js";
 import { resolveThinkingDefault } from "../../agents/model-selection.js";
 import { resolveAgentTimeoutMs } from "../../agents/timeout.js";
 import { dispatchInboundMessage } from "../../auto-reply/dispatch.js";
 import { createReplyDispatcher } from "../../auto-reply/reply/reply-dispatcher.js";
-import type { MsgContext } from "../../auto-reply/templating.js";
 import { createReplyPrefixOptions } from "../../channels/reply-prefix.js";
 import { resolveSessionFilePath } from "../../config/sessions.js";
 import { resolveSendPolicy } from "../../sessions/send-policy.js";
@@ -38,10 +39,10 @@ import {
   readSessionMessages,
   resolveSessionModelRef,
 } from "../session-utils.js";
+import { getGatewayDb, sqliteAppendMessage } from "../session-utils.sqlite.js";
 import { formatForLog } from "../ws-log.js";
 import { injectTimestamp, timestampOptsFromConfig } from "./agent-timestamp.js";
 import { normalizeRpcAttachmentsToChatAttachments } from "./attachment-normalize.js";
-import type { GatewayRequestContext, GatewayRequestHandlers } from "./types.js";
 
 type TranscriptAppendResult = {
   ok: boolean;
@@ -336,6 +337,9 @@ function appendAssistantTranscriptMessage(params: {
   agentId?: string;
   createIfMissing?: boolean;
   idempotencyKey?: string;
+  senderAgentId?: string;
+  senderName?: string;
+  canonicalSessionKey?: string;
   abortMeta?: {
     aborted: true;
     origin: AbortOrigin;
@@ -397,6 +401,8 @@ function appendAssistantTranscriptMessage(params: {
     api: "openai-responses",
     provider: "openclaw",
     model: "gateway-injected",
+    ...(params.senderAgentId ? { senderAgentId: params.senderAgentId } : {}),
+    ...(params.senderName ? { senderName: params.senderName } : {}),
     ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
     ...(params.abortMeta
       ? {
@@ -414,6 +420,17 @@ function appendAssistantTranscriptMessage(params: {
     // Raw jsonl appends break the parent chain and can hide compaction summaries from context.
     const sessionManager = SessionManager.open(transcriptPath);
     const messageId = sessionManager.appendMessage(messageBody);
+
+    // Dual-write to SQLite (non-fatal)
+    if (params.agentId && params.canonicalSessionKey) {
+      try {
+        const db = getGatewayDb();
+        sqliteAppendMessage(db, params.canonicalSessionKey, params.agentId, messageBody);
+      } catch {
+        // SQLite dual-write is non-fatal; JSONL is source of truth in Phase 1
+      }
+    }
+
     return { ok: true, messageId, message: messageBody };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -1029,6 +1046,8 @@ export const chatHandlers: GatewayRequestHandlers = {
       sessionKey: string;
       message: string;
       label?: string;
+      senderAgentId?: string;
+      senderName?: string;
     };
 
     // Load session to find transcript file
@@ -1040,14 +1059,18 @@ export const chatHandlers: GatewayRequestHandlers = {
       return;
     }
 
+    const injectAgentId = resolveSessionAgentId({ sessionKey: rawSessionKey, config: cfg });
     const appended = appendAssistantTranscriptMessage({
       message: p.message,
       label: p.label,
       sessionId,
       storePath,
       sessionFile: entry?.sessionFile,
-      agentId: resolveSessionAgentId({ sessionKey: rawSessionKey, config: cfg }),
+      agentId: injectAgentId,
       createIfMissing: false,
+      senderAgentId: p.senderAgentId,
+      senderName: p.senderName,
+      canonicalSessionKey: rawSessionKey,
     });
     if (!appended.ok || !appended.messageId || !appended.message) {
       respond(

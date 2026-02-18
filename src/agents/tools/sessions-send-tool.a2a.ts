@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
+import type { GatewayMessageChannel } from "../../utils/message-channel.js";
+import { loadConfig } from "../../config/config.js";
 import { callGateway } from "../../gateway/call.js";
 import { formatErrorMessage } from "../../infra/errors.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
-import type { GatewayMessageChannel } from "../../utils/message-channel.js";
+import { resolveIdentityName } from "../identity.js";
 import { AGENT_LANE_NESTED } from "../lanes.js";
 import { readLatestAssistantReply, runAgentStep } from "./agent-step.js";
 import { resolveAnnounceTarget } from "./sessions-announce-target.js";
@@ -96,6 +98,36 @@ export async function runSessionsSendA2AFlow(params: {
         const swap = currentSessionKey;
         currentSessionKey = nextSessionKey;
         nextSessionKey = swap;
+      }
+    }
+
+    // Reply-back: inject target's response into requester's session
+    if (params.requesterSessionKey && latestReply && latestReply.trim()) {
+      try {
+        const targetParts = params.targetSessionKey.split(":");
+        const targetAgentId = targetParts.length >= 2 ? targetParts[1] : "agent";
+        const cfg = loadConfig();
+        const targetName =
+          resolveIdentityName(cfg, targetAgentId) ??
+          targetAgentId.charAt(0).toUpperCase() + targetAgentId.slice(1);
+
+        await callGateway({
+          method: "chat.inject",
+          params: {
+            sessionKey: params.requesterSessionKey,
+            message: latestReply.trim(),
+            label: `Reply from ${targetName}`,
+            senderAgentId: targetAgentId,
+            senderName: targetName,
+          },
+          timeoutMs: 10_000,
+        });
+      } catch (err) {
+        log.warn("sessions_send reply-back to requester failed", {
+          runId: runContextId,
+          requester: params.requesterSessionKey,
+          error: formatErrorMessage(err),
+        });
       }
     }
 

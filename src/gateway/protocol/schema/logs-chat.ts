@@ -57,6 +57,8 @@ export const ChatInjectParamsSchema = Type.Object(
     sessionKey: NonEmptyString,
     message: NonEmptyString,
     label: Type.Optional(Type.String({ maxLength: 100 })),
+    senderAgentId: Type.Optional(Type.String({ maxLength: 64 })),
+    senderName: Type.Optional(Type.String({ maxLength: 128 })),
   },
   { additionalProperties: false },
 );
