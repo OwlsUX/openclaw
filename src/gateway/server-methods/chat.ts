@@ -93,6 +93,8 @@ function appendAssistantTranscriptMessage(params: {
   storePath: string | undefined;
   sessionFile?: string;
   createIfMissing?: boolean;
+  senderAgentId?: string;
+  senderName?: string;
 }): TranscriptAppendResult {
   const transcriptPath = resolveTranscriptPath({
     sessionId: params.sessionId,
@@ -144,6 +146,8 @@ function appendAssistantTranscriptMessage(params: {
     api: "openai-responses",
     provider: "openclaw",
     model: "gateway-injected",
+    ...(params.senderAgentId ? { senderAgentId: params.senderAgentId } : {}),
+    ...(params.senderName ? { senderName: params.senderName } : {}),
   };
 
   try {
@@ -655,6 +659,8 @@ export const chatHandlers: GatewayRequestHandlers = {
       sessionKey: string;
       message: string;
       label?: string;
+      senderAgentId?: string;
+      senderName?: string;
     };
 
     // Load session to find transcript file
@@ -673,6 +679,8 @@ export const chatHandlers: GatewayRequestHandlers = {
       storePath,
       sessionFile: entry?.sessionFile,
       createIfMissing: false,
+      senderAgentId: p.senderAgentId,
+      senderName: p.senderName,
     });
     if (!appended.ok || !appended.messageId || !appended.message) {
       respond(

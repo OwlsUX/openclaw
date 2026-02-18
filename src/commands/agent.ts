@@ -232,6 +232,9 @@ export async function agentCommand(
     }
 
     const agentModelPrimary = resolveAgentModelPrimary(cfg, sessionAgentId);
+    if (agentModelPrimary) {
+      console.log(`[agent-model] agent=${sessionAgentId} model=${agentModelPrimary}`);
+    }
     const cfgForModelSelection = agentModelPrimary
       ? {
           ...cfg,
@@ -257,6 +260,9 @@ export async function agentCommand(
     });
     let provider = defaultProvider;
     let model = defaultModel;
+    console.log(
+      `[agent-model] resolved provider=${provider} model=${model} agent=${sessionAgentId}`,
+    );
     const hasAllowlist = agentCfg?.models && Object.keys(agentCfg.models).length > 0;
     const hasStoredOverride = Boolean(
       sessionEntry?.modelOverride || sessionEntry?.providerOverride,
