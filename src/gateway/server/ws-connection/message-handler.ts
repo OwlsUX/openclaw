@@ -306,6 +306,10 @@ export function attachGatewayWsMessageHandler(params: {
 
         const isControlUi = connectParams.client.id === GATEWAY_CLIENT_IDS.CONTROL_UI;
         const isWebchat = isWebchatConnect(connectParams);
+        // Native macOS app connecting from loopback with a valid shared-secret token is
+        // treated as a trusted local client. No device identity is required and declared
+        // scopes are preserved (not zeroed out). This avoids the need to hotpatch dist files.
+        const isMacosApp = connectParams.client.id === GATEWAY_CLIENT_IDS.MACOS_APP;
         if (isControlUi || isWebchat) {
           const originCheck = checkBrowserOrigin({
             requestHost,
@@ -414,11 +418,19 @@ export function attachGatewayWsMessageHandler(params: {
           close(1008, truncateCloseReason(authMessage));
         };
         if (!device) {
-          if (scopes.length > 0 && !allowControlUiBypass) {
+          // Trusted native apps (macOS) connecting from loopback with valid token auth
+          // retain their declared scopes. All other non-device clients have scopes zeroed.
+          const isTrustedLocalApp = isMacosApp && isLocalClient && sharedAuthOk;
+          if (scopes.length > 0 && !allowControlUiBypass && !isTrustedLocalApp) {
             scopes = [];
             connectParams.scopes = scopes;
           }
-          const canSkipDevice = sharedAuthOk;
+          // Ensure trusted local app always has operator.admin (in case it omitted it)
+          if (isTrustedLocalApp && !scopes.includes("operator.admin")) {
+            scopes = ["operator.admin", ...scopes];
+            connectParams.scopes = scopes;
+          }
+          const canSkipDevice = sharedAuthOk || isTrustedLocalApp;
 
           if (isControlUi && !allowControlUiBypass) {
             const errorMessage = "control ui requires HTTPS or localhost (secure context)";
